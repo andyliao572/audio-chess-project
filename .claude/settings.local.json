@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm i *)",
+      "Bash(npm ls *)",
+      "Bash(node_modules/@expo/ngrok-bin-win32-x64/ngrok.exe version *)",
+      "Bash(node_modules/@expo/ngrok-bin-win32-x64/ngrok.exe config *)",
+      "Bash(gh auth *)",
+      "Bash(git add *)"
+    ]
+  }
+}
