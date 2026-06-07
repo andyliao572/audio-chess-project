@@ -1,33 +1,18 @@
 import Slider from '@react-native-community/slider';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Divider, Text, useTheme } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { squareColor } from './chess';
-import { listEnglishVoices, pickDefaultVoice, type VoiceInfo } from './speech';
 import { useSquareLoop } from './useSquareLoop';
 
 export function SquareLoopScreen() {
   const theme = useTheme();
   const [rate, setRate] = useState(1.0);
   const [delayMs, setDelayMs] = useState(10000);
-  const [voices, setVoices] = useState<VoiceInfo[]>([]);
-  const [voiceId, setVoiceId] = useState<string | undefined>(undefined);
 
-  useEffect(() => {
-    let alive = true;
-    listEnglishVoices().then((vs) => {
-      if (!alive) return;
-      setVoices(vs);
-      setVoiceId(pickDefaultVoice(vs));
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const options = useMemo(() => ({ rate, delayMs, voiceId }), [rate, delayMs, voiceId]);
+  const options = useMemo(() => ({ rate, delayMs }), [rate, delayMs]);
   const { isRunning, currentSquare, start, stop } = useSquareLoop(options);
 
   const color = currentSquare ? squareColor(currentSquare) : null;
@@ -96,30 +81,6 @@ export function SquareLoopScreen() {
             </View>
           </Card.Content>
         </Card>
-
-        {voices.length > 0 && (
-          <Card mode="outlined">
-            <Card.Title title="Voice" titleVariant="titleSmall" />
-            <Card.Content>
-              <Text variant="bodySmall" style={{ opacity: 0.7, marginBottom: 8 }}>
-                Tap to switch. Female voices are preferred where available.
-              </Text>
-              <View style={styles.voiceList}>
-                {voices.map((v) => (
-                  <Button
-                    key={v.identifier}
-                    mode={v.identifier === voiceId ? 'contained' : 'outlined'}
-                    compact
-                    onPress={() => setVoiceId(v.identifier)}
-                    style={styles.voiceChip}
-                  >
-                    {v.name}
-                  </Button>
-                ))}
-              </View>
-            </Card.Content>
-          </Card>
-        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -143,6 +104,4 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     marginBottom: 4,
   },
-  voiceList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  voiceChip: {},
 });
