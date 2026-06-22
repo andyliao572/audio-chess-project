@@ -2,110 +2,41 @@ import {
   createAudioPlayer,
   setAudioModeAsync,
   type AudioPlayer,
-  type AudioSource,
 } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
-import { randomSquare, squareColor, type Square } from './chess';
-import { colorClips, squareClips } from './clips';
+import { type Square } from './chess';
+import { renderSession, sessionFileExists, type ScheduleEntry, type Session } from './session';
 
 type Options = {
   rate: number;
   delayMs: number;
 };
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
+const isNative = Platform.OS !== 'web';
 
-// Starting/stopping the media foreground service. On Android this keeps the
-// app process (and the JS loop timers) alive while backgrounded; without it the
-// OS suspends playback the moment the app leaves the foreground. No-op on web.
+// Bind/unbind the media foreground service so the continuous stream keeps
+// playing with the screen off (and shows lock-screen controls). No-op on web.
 function setBackgroundPlayback(player: AudioPlayer, active: boolean): void {
-  if (Platform.OS === 'web') return;
+  if (!isNative) return;
   try {
     if (active) {
-      player.setActiveForLockScreen(true, {
-        title: 'Square Loop',
-        artist: 'Audio Chess',
-      });
+      player.setActiveForLockScreen(true, { title: 'Square Loop', artist: 'Audio Chess' });
     } else {
       player.setActiveForLockScreen(false);
     }
   } catch {
-    // non-fatal — playback still works in the foreground
+    // non-fatal
   }
-}
-
-function playClip(
-  player: AudioPlayer,
-  source: AudioSource,
-  rate: number,
-  signal: AbortSignal,
-): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-
-    let finished = false;
-    let observedPlaying = false;
-
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      sub.remove();
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    };
-
-    const onAbort = () => {
-      try {
-        player.pause();
-      } catch {
-        // ignore
-      }
-      finish();
-    };
-
-    const sub = player.addListener('playbackStatusUpdate', (status) => {
-      if (finished) return;
-      if (status.playing) observedPlaying = true;
-      // Once the new source is loaded, make sure playback is actually running.
-      // expo-audio won't auto-play after replace(), and status updates can be
-      // sparse while paused, so we (re)issue play() until it takes.
-      if (status.isLoaded && !status.playing && !observedPlaying && !status.didJustFinish) {
-        player.setPlaybackRate(rate);
-        player.play();
-      }
-      if (status.didJustFinish) {
-        finish();
-      }
-    });
-
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    player.replace(source);
-    // Best-effort immediate start; the listener above is the fallback for
-    // platforms where play() before the load completes is a no-op.
-    player.setPlaybackRate(rate);
-    player.play();
-  });
 }
 
 export function useSquareLoop(opts: Options) {
   const [isRunning, setIsRunning] = useState(false);
   const [currentSquare, setCurrentSquare] = useState<Square | null>(null);
+  // Rendering the (large) session file takes a few seconds; surface it.
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [prepProgress, setPrepProgress] = useState(0);
 
   const optsRef = useRef(opts);
   useEffect(() => {
@@ -113,16 +44,81 @@ export function useSquareLoop(opts: Options) {
   }, [opts]);
 
   const playerRef = useRef<AudioPlayer | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-
   if (playerRef.current === null) {
     playerRef.current = createAudioPlayer(null);
   }
 
+  // Bumped on every start/stop; async work tagged with an older id is stale.
+  const runIdRef = useRef(0);
+  const scheduleRef = useRef<ScheduleEntry[]>([]);
+  const scheduleIdxRef = useRef(0);
+  const wantPlayingRef = useRef(false);
+  // True once the current stream has actually begun playing. Used to tell the
+  // initial kick-off apart from a later external pause (e.g. losing audio focus
+  // to another app), which we must NOT fight by re-issuing play().
+  const playStartedRef = useRef(false);
+  // Last rendered session, reused on replay when the pause length is unchanged.
+  const lastSessionRef = useRef<{ session: Session; delayMs: number } | null>(null);
+
+  // Keep voice speed in sync with the slider live.
+  useEffect(() => {
+    if (isNative && isRunning) {
+      try {
+        playerRef.current?.setPlaybackRate(opts.rate);
+      } catch {
+        // ignore
+      }
+    }
+  }, [opts.rate, isRunning]);
+
+  // Renders (or reuses) a session and starts playing it.
+  const playSession = useCallback(async (runId: number, reuse: boolean) => {
+    const player = playerRef.current;
+    if (!player) return;
+
+    // Quiet the status-listener logic until the new stream is queued, so it
+    // doesn't re-play the previous (finished) source during a render.
+    wantPlayingRef.current = false;
+    playStartedRef.current = false;
+
+    let session: Session | null = null;
+    const last = lastSessionRef.current;
+    if (reuse && last && last.delayMs === optsRef.current.delayMs && sessionFileExists()) {
+      session = last.session; // replay the existing file instantly
+    }
+
+    if (!session) {
+      setIsPreparing(true);
+      setPrepProgress(0);
+      session = await renderSession(optsRef.current.delayMs, (f) => {
+        if (runId === runIdRef.current) setPrepProgress(f);
+      }).finally(() => {
+        if (runId === runIdRef.current) setIsPreparing(false);
+      });
+      if (runId !== runIdRef.current) return; // stopped/restarted while rendering
+      lastSessionRef.current = { session, delayMs: optsRef.current.delayMs };
+    }
+
+    scheduleRef.current = session.schedule;
+    scheduleIdxRef.current = 0;
+    playStartedRef.current = false;
+    setCurrentSquare(session.schedule[0]?.square ?? null);
+
+    wantPlayingRef.current = true;
+    player.replace(session.uri);
+    try {
+      player.seekTo(0);
+      player.setPlaybackRate(optsRef.current.rate);
+    } catch {
+      // ignore
+    }
+    player.play();
+  }, []);
+
   const start = useCallback(async () => {
-    if (abortRef.current && !abortRef.current.signal.aborted) return;
-    const controller = new AbortController();
-    abortRef.current = controller;
+    if (!isNative) return;
+    if (isRunning) return;
+    const runId = ++runIdRef.current;
     setIsRunning(true);
 
     try {
@@ -136,47 +132,105 @@ export function useSquareLoop(opts: Options) {
     } catch {
       // non-fatal
     }
+    if (runId !== runIdRef.current) return;
 
     const player = playerRef.current!;
-    const signal = controller.signal;
-
     setBackgroundPlayback(player, true);
 
-    let prev: Square | undefined;
     try {
-      while (!signal.aborted) {
-        const sq = randomSquare(prev);
-        prev = sq;
-        setCurrentSquare(sq);
-
-        await playClip(player, squareClips[sq], optsRef.current.rate, signal);
-        if (signal.aborted) break;
-        await sleep(optsRef.current.delayMs, signal);
-        if (signal.aborted) break;
-
-        await playClip(player, colorClips[squareColor(sq)], optsRef.current.rate, signal);
-        if (signal.aborted) break;
-        await sleep(optsRef.current.delayMs, signal);
+      await playSession(runId, true);
+    } catch {
+      if (runId === runIdRef.current) {
+        setBackgroundPlayback(player, false);
+        setIsRunning(false);
       }
-    } finally {
-      setBackgroundPlayback(player, false);
-      setIsRunning(false);
     }
-  }, []);
+  }, [isRunning, playSession]);
 
   const stop = useCallback(() => {
-    abortRef.current?.abort();
+    runIdRef.current++;
+    wantPlayingRef.current = false;
+    playStartedRef.current = false;
     const player = playerRef.current;
     if (player) {
       player.pause();
       setBackgroundPlayback(player, false);
     }
     setIsRunning(false);
+    setIsPreparing(false);
+    setCurrentSquare(null);
   }, []);
 
+  // Called when playback is paused by something outside the app (another app
+  // taking audio focus). We yield: stop, and let the user restart manually.
+  const handleExternalPause = useCallback(() => {
+    wantPlayingRef.current = false;
+    playStartedRef.current = false;
+    const player = playerRef.current;
+    if (player) setBackgroundPlayback(player, false);
+    setIsRunning(false);
+  }, []);
+
+  // Drive the on-screen square, kick off the initial play, auto-continue at the
+  // end of a session, and detect external pauses.
+  useEffect(() => {
+    const player = playerRef.current;
+    if (!player) return;
+
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      // Initial kick-off: re-issue play() until the stream actually starts.
+      // (expo-audio won't auto-play after replace(), and load-time status
+      // updates can be sparse.) Stops once playback has begun, so we never
+      // fight a later external pause.
+      if (
+        wantPlayingRef.current &&
+        !playStartedRef.current &&
+        status.isLoaded &&
+        !status.playing &&
+        !status.didJustFinish
+      ) {
+        player.play();
+        return;
+      }
+
+      if (status.playing) {
+        playStartedRef.current = true;
+        if (scheduleRef.current.length) {
+          const ms = status.currentTime * 1000;
+          const sched = scheduleRef.current;
+          let i = scheduleIdxRef.current;
+          while (i + 1 < sched.length && sched[i + 1].atMs <= ms) i++;
+          if (i !== scheduleIdxRef.current) {
+            scheduleIdxRef.current = i;
+            setCurrentSquare(sched[i].square);
+          }
+        }
+        return;
+      }
+
+      // Session finished — render and play the next one.
+      if (status.didJustFinish && wantPlayingRef.current) {
+        playStartedRef.current = false;
+        const runId = runIdRef.current;
+        playSession(runId, false).catch(() => {});
+        return;
+      }
+
+      // Loaded, not playing, after playback had started, and we didn't stop it:
+      // another app took audio focus → pause and wait for a manual restart.
+      if (wantPlayingRef.current && playStartedRef.current && status.isLoaded) {
+        handleExternalPause();
+      }
+    });
+
+    return () => sub.remove();
+  }, [playSession, handleExternalPause]);
+
+  // Tear down on unmount.
   useEffect(
     () => () => {
-      abortRef.current?.abort();
+      runIdRef.current++;
+      wantPlayingRef.current = false;
       const player = playerRef.current;
       if (player) {
         setBackgroundPlayback(player, false);
@@ -187,5 +241,5 @@ export function useSquareLoop(opts: Options) {
     [],
   );
 
-  return { isRunning, currentSquare, start, stop };
+  return { isRunning, isPreparing, prepProgress, currentSquare, start, stop };
 }

@@ -13,7 +13,8 @@ export function SquareLoopScreen() {
   const [delayMs, setDelayMs] = useState(10000);
 
   const options = useMemo(() => ({ rate, delayMs }), [rate, delayMs]);
-  const { isRunning, currentSquare, start, stop } = useSquareLoop(options);
+  const { isRunning, isPreparing, prepProgress, currentSquare, start, stop } =
+    useSquareLoop(options);
 
   const color = currentSquare ? squareColor(currentSquare) : null;
   const displayBg =
@@ -37,7 +38,11 @@ export function SquareLoopScreen() {
         </Card>
 
         <View style={styles.controls}>
-          {isRunning ? (
+          {isPreparing ? (
+            <Button mode="contained" loading disabled>
+              {`Preparing… ${Math.round(prepProgress * 100)}%`}
+            </Button>
+          ) : isRunning ? (
             <Button mode="contained-tonal" icon="stop" onPress={stop}>
               Stop
             </Button>

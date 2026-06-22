@@ -8,7 +8,24 @@
       "Bash(gh auth *)",
       "Bash(git add *)",
       "Bash(git commit *)",
-      "Bash(gh repo *)"
+      "Bash(gh repo *)",
+      "Bash(git remote *)",
+      "Bash(git push *)",
+      "Bash(node -e ' *)",
+      "Bash(npx tsc *)",
+      "Bash(echo \"=== tsc exit: $? ===\")",
+      "Bash(npx eas-cli *)",
+      "Bash(node -p \"require\\('./node_modules/expo/package.json'\\).version\")",
+      "Bash(npx expo-modules-autolinking *)",
+      "Bash(grep -iA3 \"wake\")",
+      "Bash(npx expo *)",
+      "Bash(npm view *)",
+      "WebSearch",
+      "Bash(npm install *)",
+      "Bash(sed -n '1,40p' node_modules/react-native-track-player/lib/src/constants/Capability.d.ts)",
+      "Bash(sed -n '1,20p' node_modules/react-native-track-player/lib/src/constants/AppKilledPlaybackBehavior.d.ts)",
+      "Bash(node -e 'try{const j=require\\(\"./android/autolinking.json\"\\);const ks=Object.keys\\(j.modules||j.dependencies||{}\\);console.log\\(\"autolink keys:\",ks.filter\\(k=>/track/i.test\\(k\\)\\).join\\(\",\"\\)||\"\\(checking other file\\)\"\\)}catch\\(e\\){console.log\\(\"no autolinking.json:\",e.message\\)}')",
+      "Bash(npm uninstall *)"
     ]
   }
 }
